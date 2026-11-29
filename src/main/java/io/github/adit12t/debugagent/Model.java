@@ -49,5 +49,17 @@ public final class Model {
         }
     }
 
-    public record Finding(ErrorGroup group, SourceSnippet snippet, Diagnosis diagnosis, Verification verification) {}
+    /** Whether the synthesised call was run against the source and threw the logged exception at the logged line. */
+    public record Reproduction(boolean checked, boolean reproduced, String detail) {
+        public static Reproduction notChecked(String reason) {
+            return new Reproduction(false, false, reason);
+        }
+    }
+
+    public record Finding(ErrorGroup group, SourceSnippet snippet, Diagnosis diagnosis, Verification verification,
+                          Reproduction reproduction) {
+        public Finding(ErrorGroup group, SourceSnippet snippet, Diagnosis diagnosis, Verification verification) {
+            this(group, snippet, diagnosis, verification, null);
+        }
+    }
 }

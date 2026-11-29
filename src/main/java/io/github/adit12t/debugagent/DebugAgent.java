@@ -22,8 +22,9 @@ import java.util.Set;
 public class DebugAgent {
 
     private static final Set<String> OPTIONS = Set.of("logs", "after-logs", "source-root", "app-package", "out");
+    private static final Set<String> FLAGS = Set.of("reproduce");
     private static final String USAGE = "Usage: DebugAgent [--logs FILE] [--after-logs FILE] "
-            + "[--source-root DIR] [--app-package PACKAGE] [--out DIR]";
+            + "[--source-root DIR] [--app-package PACKAGE] [--out DIR] [--reproduce]";
 
     public static void main(String[] args) {
         try {
@@ -48,8 +49,10 @@ public class DebugAgent {
         String appPackage = options.getOrDefault("app-package", "demo.orders");
         Path outDir = Path.of(options.getOrDefault("out", "out"));
 
+        InputSynthesizer synthesizer = new InputSynthesizer(sourceRoot);
+        Reproducer reproducer = options.containsKey("reproduce") ? new Reproducer(sourceRoot) : null;
         List<Finding> findings = run(logs, Files.exists(afterLogs) ? afterLogs : null, sourceRoot, appPackage,
-                chooseAnalyst());
+                chooseAnalyst(synthesizer), synthesizer, reproducer);
         new ReportWriter().write(findings, outDir);
 
         for (Finding finding : findings) {
@@ -58,13 +61,26 @@ public class DebugAgent {
                     : group.appFrame().file() + ":" + group.appFrame().line();
             String status = !finding.verification().checked() ? "not verified"
                     : finding.verification().resolved() ? "RESOLVED" : "STILL OCCURRING";
-            System.out.printf("%-26s x%d  %-28s %s%n", group.trace().simpleType(), group.count(), where, status);
+            String reproduced = finding.reproduction() == null ? ""
+                    : !finding.reproduction().checked() ? "  repro: not checked"
+                    : finding.reproduction().reproduced() ? "  repro: CONFIRMED" : "  repro: NOT REPRODUCED";
+            System.out.printf("%-26s x%d  %-28s %s%s%n", group.trace().simpleType(), group.count(), where, status,
+                    reproduced);
         }
         System.out.println("Report: " + outDir.resolve("report.md"));
     }
 
     public static List<Finding> run(Path logs, Path afterLogs, Path sourceRoot, String appPackage, Analyst analyst)
             throws IOException {
+        return run(logs, afterLogs, sourceRoot, appPackage, analyst, null, null);
+    }
+
+    /**
+     * Same pipeline; with a {@link Reproducer}, each finding also records whether a synthesised call
+     * throws the logged exception at the logged line.
+     */
+    public static List<Finding> run(Path logs, Path afterLogs, Path sourceRoot, String appPackage, Analyst analyst,
+                                    InputSynthesizer synthesizer, Reproducer reproducer) throws IOException {
         LogReader reader = new LogReader();
         ErrorGrouper grouper = new ErrorGrouper(appPackage);
         SourceLocator locator = new SourceLocator(sourceRoot);
@@ -74,14 +90,19 @@ public class DebugAgent {
         List<Finding> findings = new ArrayList<>();
         for (ErrorGroup group : grouper.group(reader.read(logs))) {
             SourceSnippet snippet = locator.locate(group.appFrame());
+            Model.Reproduction reproduction = null;
+            if (reproducer != null) {
+                reproduction = reproducer.reproduce(group, synthesizer == null ? null
+                        : synthesizer.synthesize(group.appFrame()).orElse(null));
+            }
             findings.add(new Finding(group, snippet, analyst.diagnose(group, snippet),
-                    verifier.verify(group, postFixLogs)));
+                    verifier.verify(group, postFixLogs), reproduction));
         }
         return findings;
     }
 
-    private static Analyst chooseAnalyst() {
-        Analyst offline = new RuleBasedAnalyst();
+    private static Analyst chooseAnalyst(InputSynthesizer synthesizer) {
+        Analyst offline = new RuleBasedAnalyst(synthesizer);
         String apiKey = System.getenv("ANTHROPIC_API_KEY");
         if (apiKey == null || apiKey.isBlank()) {
             return offline;
@@ -95,6 +116,11 @@ public class DebugAgent {
         Map<String, String> options = new HashMap<>();
         for (int i = 0; i < args.length; i += 2) {
             String name = args[i].startsWith("--") ? args[i].substring(2) : null;
+            if (name != null && FLAGS.contains(name)) {
+                options.put(name, "true");
+                i--;
+                continue;
+            }
             if (name == null || !OPTIONS.contains(name)) {
                 throw new IllegalArgumentException("Unknown option: " + args[i]);
             }

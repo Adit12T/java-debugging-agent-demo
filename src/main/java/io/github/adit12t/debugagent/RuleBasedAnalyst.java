@@ -5,16 +5,34 @@ import io.github.adit12t.debugagent.Model.ErrorGroup;
 import io.github.adit12t.debugagent.Model.SourceSnippet;
 import io.github.adit12t.debugagent.Model.StackFrame;
 
+import java.util.Optional;
+import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
  * Offline analyst: a few rules for common exceptions. It needs no API key, so the demo runs anywhere.
- * It drafts a test skeleton, not a finished test; the Claude analyst writes the full test.
+ *
+ * <p>With an {@link InputSynthesizer} it writes an executable regression test: the inputs come from the
+ * method signature, and the test fails while the logged exception is still thrown. Without one, or when
+ * no input can be built, it writes a skeleton for a developer to complete.
  */
 public class RuleBasedAnalyst implements Analyst {
 
     private static final Pattern NULL_VARIABLE = Pattern.compile("because \"(.+?)\" is null");
+    /** Exceptions for which "the input is rejected with a clear error" is an acceptable fix. */
+    private static final Set<String> VALIDATION_IS_A_FIX = Set.of("NullPointerException", "ArithmeticException",
+            "ArrayIndexOutOfBoundsException", "IndexOutOfBoundsException", "StringIndexOutOfBoundsException");
+
+    private final InputSynthesizer synthesizer;
+
+    public RuleBasedAnalyst() {
+        this(null);
+    }
+
+    public RuleBasedAnalyst(InputSynthesizer synthesizer) {
+        this.synthesizer = synthesizer;
+    }
 
     @Override
     public Diagnosis diagnose(ErrorGroup group, SourceSnippet snippet) {
@@ -58,7 +76,46 @@ public class RuleBasedAnalyst implements Analyst {
                 scenario = "reproducesLoggedFailure";
             }
         }
-        return new Diagnosis(rootCause, fix, testSkeleton(group, scenario), "rule-based (offline)");
+        Optional<InputSynthesizer.Call> call = synthesizer == null ? Optional.empty()
+                : synthesizer.synthesize(group.appFrame());
+        String test = call.map(c -> executableTest(group, scenario, c)).orElseGet(() -> testSkeleton(group, scenario));
+        return new Diagnosis(rootCause, fix, test, "rule-based (offline)");
+    }
+
+    private String executableTest(ErrorGroup group, String scenario, InputSynthesizer.Call call) {
+        StackFrame frame = group.appFrame();
+        String type = group.trace().exceptionType();
+        String simpleType = group.trace().simpleType();
+        String acceptable = VALIDATION_IS_A_FIX.contains(simpleType) ? """
+                        } catch (IllegalArgumentException | IllegalStateException rejected) {
+                            // Rejecting the input with a clear error is also a valid fix.
+                """ : "";
+        return """
+                package %s;
+
+                import org.junit.jupiter.api.Test;
+
+                import static org.junit.jupiter.api.Assertions.fail;
+
+                // Drafted by the debugging agent for %s in %s.%s (line %d).
+                // Inputs were synthesised from the method signature (empty collections, an unknown key, zero).
+                // While the bug is present this test fails; after the fix it passes.
+                class %s%sRegressionTest {
+
+                    @Test
+                    void %s_%s() {
+                        %s
+                        try {
+                            %s;
+                        } catch (%s e) {
+                            fail("Still throws the logged %s", e);
+                %s        }
+                    }
+                }
+                """.formatted(frame.packageName(), simpleType, frame.simpleClassName(), frame.method(), frame.line(),
+                frame.simpleClassName(), capitalize(frame.method()), frame.method(), scenario,
+                call.setup().isEmpty() ? "// static method: no instance needed" : call.setup(),
+                call.invocation(), type, simpleType, acceptable);
     }
 
     private String testSkeleton(ErrorGroup group, String scenario) {

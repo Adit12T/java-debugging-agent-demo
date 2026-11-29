@@ -61,6 +61,18 @@ public class ReportWriter {
                 md.append("**Regression test draft:** `regression-tests/").append(fileName).append("`\n\n");
             }
 
+            Model.Reproduction reproduction = finding.reproduction();
+            if (reproduction != null) {
+                md.append("**Reproduction:** ");
+                if (!reproduction.checked()) {
+                    md.append("not checked (").append(reproduction.detail()).append(")");
+                } else {
+                    md.append(reproduction.reproduced() ? "CONFIRMED. " : "NOT REPRODUCED. ")
+                            .append(reproduction.detail());
+                }
+                md.append("\n\n");
+            }
+
             md.append("**Verification:** ");
             if (!finding.verification().checked()) {
                 md.append("not checked (no post-fix logs supplied)");

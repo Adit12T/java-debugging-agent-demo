@@ -28,6 +28,8 @@
 
 **Regression test draft:** `regression-tests/DiscountServiceApplyCouponRegressionTest.java`
 
+**Reproduction:** CONFIRMED. `subject.applyCoupon(new java.math.BigDecimal("100.00"), "UNKNOWN")` throws NullPointerException at DiscountService.java:17, the same place as in the logs. The regression test fails on the current code, as it must.
+
 **Verification:** RESOLVED. The error does not appear in the post-fix logs.
 
 _Analyst: rule-based (offline)_
@@ -55,6 +57,8 @@ _Analyst: rule-based (offline)_
 **Suggested fix:** Guard the divisor: return a defined result for the empty case before dividing.
 
 **Regression test draft:** `regression-tests/OrderServiceAverageItemPriceCentsRegressionTest.java`
+
+**Reproduction:** CONFIRMED. `subject.averageItemPriceCents(java.util.List.of())` throws ArithmeticException at OrderService.java:25, the same place as in the logs. The regression test fails on the current code, as it must.
 
 **Verification:** STILL OCCURRING. Seen 1 time(s) in the post-fix logs.
 

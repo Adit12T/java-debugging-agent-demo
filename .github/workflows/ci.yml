@@ -25,8 +25,15 @@ jobs:
       - name: Run tests
         run: mvn -B test
 
-      - name: Run the demo on the sample data
-        run: mvn -B -q compile exec:java
+      - name: Run the demo on the sample data (with reproduction)
+        run: |
+          mvn -B -q compile exec:java -Dexec.args="--reproduce" | tee run.txt
+          test "$(grep -c 'repro: CONFIRMED' run.txt)" -eq 2
+
+      - name: Sample output in docs/ is up to date
+        run: |
+          diff -r out/regression-tests docs/sample-output/regression-tests
+          diff out/report.md docs/sample-output/report.md
 
   docker:
     runs-on: ubuntu-latest
@@ -37,5 +44,6 @@ jobs:
       - name: Run on the sample data
         run: |
           mkdir out && chmod 777 out
-          docker run --rm -v "$PWD/out:/out" agent:ci
+          docker run --rm -v "$PWD/out:/out" agent:ci | tee run.txt
           test -s out/report.md
+          test "$(grep -c 'repro: CONFIRMED' run.txt)" -eq 2
